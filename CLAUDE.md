@@ -20,12 +20,12 @@ Optional second container `upscaler/` (Enhance for cover images): `ubuntu:24.04`
 - `public/app.js` - rendering, set form modal, cropper, enhance flow, toasts, card tilt, stack toggle + animation
 - `docker-compose.yml` (services `slam-tracker` and `upscaler`), `.env.example`, `README.md`
 
-No automated test suite. `node --check public/app.js` / `server.js` is the quick smoke check. `package.json` version (0.1.0) is stale and not synced with feature labels (current 0.5.3).
+No automated test suite. `node --check public/app.js` / `server.js` is the quick smoke check. `package.json` version (0.1.0) is stale and not synced with feature labels (current 0.5.6).
 
 ## Configuration
 - ntfy `NTFY_SERVER` / `NTFY_TOPIC` / `NTFY_TOKEN` come from `.env`; compose uses `${NTFY_SERVER:-https://ntfy.sh}` etc. Notifications are off when `NTFY_TOPIC` is empty.
 - Env vars on `slam-tracker`: `TZ` (default America/Phoenix), `NOTIFY_TIME` (09:00 in compose), `PORT`, `DATA_DIR` (`/data`), `KEEP_EXPIRED` (default 15; `0` = delete all expired; non-number like `off` = never delete), `UPSCALER_URL=http://upscaler:3000` (without it Enhance is hidden; it went missing once, check it).
-- **Drop times are NOT env vars**: `DROP_HOUR = 11` and `UNLOCK_HOUR = 7` in `public/dates.js`; changing them needs a rebuild. The user chose to keep both hardcoded (0.5.4).
+- **Drop times are NOT env vars**: `DROP_HOUR = 11`, `UNLOCK_HOUR = 7` and `NUDGE_HOUR = 18` in `public/dates.js`; changing them needs a rebuild. The user chose to keep them hardcoded (0.5.4, 0.5.5).
 - `data.json` is read only at startup and rewritten on every save, so hand edits need `docker stop slam-tracker` first. It is not writable by the user's normal account (probably root-owned); edit from the Unraid web terminal. Changes to `public/*` or `server.js` need a rebuild and a hard browser refresh (Ctrl+F5).
 
 ## Data model (`DATA_DIR/data.json`)
@@ -97,8 +97,9 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 - Daily/weekly: drops ARE the cards of the chased level/variation. Cards due = released drops x `perDrop`, capped at the item total (`D.available`; `itemMissing` = available - owned). If owned is lower, a red "N missing" badge shows (tooltip lists which) and behind rows get a reddish label. Card shows "X weeks/days remaining" (windows still open: daily = that day, weekly = release day + 6). Long-term shows "Ends <date> · Xd Yh left".
 - Start date is kept for daily/weekly so a late-added set can be backdated.
 - Release badges: for daily and weekly sets when `todaySlot` exists, a red pulsing "NEW CARD TODAY" (`badge rel`) while behind, or green "Collected today ✓" (`badge ok`) when caught up. Only weekly sets jump to the front of Active. The red release-day border was removed; `.card.release` in `style.css` is dead code.
-- Look: portrait cards (`aspect-ratio: 5/7`, cover flexes, card grows with many bars). 25% size reduction via `zoom:.75` on `.grid`. Background is a dark overlay over an inline-SVG diamond-plate tile (`body` in `style.css`). Set modal scaled with `#modal .dialog{zoom:.75; max-height:calc(92vh / .75)}` (cropper not scaled). Cropper default 1:1; plain crop capped at 1400px. Red "urgent" border when < 24h remain (not for ended sets).
-- ntfy: weekly -> on release day once the drop is live (11:00) and `NOTIFY_TIME` passed, if behind on any chased item and set incomplete; long-term -> daily from 5 days before the end date through it, listing missing cards, skipped if complete or ended; daily -> none. Once per day; logged as sent only if ntfy accepted it. Uses ntfy's JSON publish API.
+- Look: portrait cards (`aspect-ratio: 5/7`, cover flexes, card grows with many bars). 25% size reduction via `zoom:.75` on `.grid`. Background is a dark overlay over an inline-SVG diamond-plate tile (`body` in `style.css`). Set modal scaled with `#modal .dialog{zoom:.75; max-height:calc(92vh / .75)}` (cropper not scaled). Cropper is free-form only (fixed shapes removed at the user's request, 0.5.6); plain crop capped at 1400px. Red "urgent" border when < 24h remain (not for ended sets).
+- Cropper (0.5.6, Google Photos style, `openCropper` in `app.js`): the crop `r` is in photo pixels; `view` = {k, x, y} maps photo to screen (`screen = photo * k + offset`). After every adjustment `zoomTo(target())` animates the view so the crop fills the fixed-size `.stage` (max 12x). Whole photo is shown until the first adjustment (`touched`). 8 handles (corners + sides; each moves only its own edges; the user lines up top, bottom, then each side), dragging elsewhere slides the photo under the box, wheel zooms, Reset starts over. Outline/handles are drawn outside the crop on purpose so they don't hide the edge.
+- ntfy: weekly -> on release day once the drop is live (11:00) and `NOTIFY_TIME` passed, if behind on any chased item and set incomplete; long-term -> daily from 5 days before the end date through it, listing missing cards, skipped if complete or ended; daily -> no release alert. Nudge (0.5.5, kind `nudge`): daily and weekly, from `NUDGE_HOUR` (18:00) when `D.openSlot(set, today)` exists (released drop whose window covers today) and any chased item has `itemMissing > 0`; weekly fires every night of the window with days left from `D.windowEnd`. `runNotifications()` builds a `due` list per set so one set can send several kinds a day. Once per day per kind; logged as sent only if ntfy accepted it. Uses ntfy's JSON publish API.
 - Level colors: Uncommon green, Rare blue, Super Rare purple, Iconic red, Legendary gold. Completed bars are a muted green with a checkmark.
 - Editing: item ids are preserved so progress survives edits; removing a level/variation deletes its progress. Saving daily/weekly recalculates slots and `endDate`; saving long-term with changed days/hours restarts the countdown. Active sets can be deleted from the Edit dialog (two-click confirm). Card footer Edit/Duplicate are icon-only (`ICONS` in `app.js`). Ended sets can only be duplicated.
 
@@ -112,6 +113,8 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 - `render()` replaces every card element; stack/tilt CSS depends on `data-id` and the `grace`/`expired` classes on `<article class="card ...">`.
 
 ## Status
+- 0.5.6 (free-form cropper that zooms in after each adjustment) confirmed by the user.
+- 0.5.5 (6 PM nudge ntfy for daily/weekly sets still behind) awaits user confirmation.
 - 0.4.2 (auto-prune of expired sets beyond newest 15) awaits user confirmation once enough sets have expired.
 - 0.5.4 ("+" unlocks at 07:00 via `UNLOCK_HOUR`) confirmed by the user: logged today's card before 11:00.
 - 0.5.3 ("+" disabled when caught up on released cards) confirmed by the user.

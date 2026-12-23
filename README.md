@@ -87,6 +87,9 @@ A set **ends** at its exact end time (long-term sets saved with days/hours) or a
 
 The app keeps only the newest `KEEP_EXPIRED` (default 15, by end date) sets in the Expired section and permanently deletes older ones, their sent-notification records, and their cover image (unless another set still uses that image). Only sets that have fully moved to Expired are counted or deleted; a set in its grace day is never pruned. Checked at startup and every 10 minutes. This cannot be undone, so back up `DATA_DIR` if you care about old sets.
 
+## Cropping a cover
+Drag a corner or side of the box; when you let go the view zooms in on your crop, so repeat to line the edges up exactly. Drag the photo to move it under the box, scroll to zoom, or click *Reset* to see the whole photo again. To crop wider, drag a handle outward (it can go past the visible area) or scroll down.
+
 ## Cover enhance
 In the cover cropper choose **Off**, **Fast** or **Best** before clicking *Use crop*.
 - **Fast** (`realesr-animevideov3`): seconds on CPU, crisp edges, can look a little painterly on textured art
@@ -97,7 +100,8 @@ In the cover cropper choose **Off**, **Fast** or **Best** before clicking *Use c
 Checked every minute; each is sent at most once per day, after `NOTIFY_TIME`.
 - **Weekly sets:** on a release day, once the drop is live (11:00 or later in `TZ`) and `NOTIFY_TIME` has passed, if you are behind (fewer cards than released so far) and the set isn't complete. With the default `NOTIFY_TIME` of 09:00 the reminder goes out at about 11:00
 - **Long-term sets:** starting 5 days before the end date through the end date, listing what's still missing; skipped if the set is complete or has already ended (a set that ends in the early morning has ended before the 09:00 reminder, so the last alert for it is the day before)
-- **Daily sets:** none
+- **Daily sets:** no release alert (see the nudge below)
+- **6 PM nudge (daily and weekly):** from 18:00 (`NUDGE_HOUR` in `public/dates.js`), if the day's (daily) or week's (weekly) card window is still open and you're behind, a last-call reminder is sent. Weekly sets get one every night of the 7-day window until you catch up ("N days left" / "Last night to get it"). "Behind" counts cards, so a card you missed for good in an earlier window keeps the nudge firing.
 
 Use the **Test ntfy** button to verify settings.
 

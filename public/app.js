@@ -275,59 +275,97 @@ async function shrinkToJpeg(blob, maxSide) {
 // ---------- image cropper ----------
 function openCropper(file) {
   return new Promise(resolve => {
-    const ASPECTS = [['1:1 (matches cards)', 1], ['4:3', 4 / 3], ['16:9', 16 / 9], ['Free', null]];
     const ENH = [['none', 'Off'], ['fast', 'Fast (seconds)'], ['best', 'Best (minutes)']];
     const box = $('#modal2'), url = URL.createObjectURL(file);
     box.innerHTML = `<div class="dialog crop"><h2>Crop cover image</h2>
-      <div class="aspects">${ASPECTS.map((a, i) => `<button type="button" class="btn sm ${i ? '' : 'on'}" data-i="${i}">${a[0]}</button>`).join('')}</div>
       ${state.enhance ? `<div class="aspects"><span class="hint">Enhance after crop:</span>${ENH.map(([k, l]) => `<button type="button" class="btn sm ${k === enhMode ? 'on' : ''}" data-e="${k}">${l}</button>`).join('')}</div>` : ''}
-      <div class="stage"><img id="cimg" alt=""><div id="sel"><b data-h="nw"></b><b data-h="ne"></b><b data-h="sw"></b><b data-h="se"></b></div></div>
-      <p class="hint">Drag the box to move it, drag the corner dots to resize.</p>
-      <div class="dlg-actions"><button type="button" class="btn" id="c-cancel">Cancel</button><button type="button" class="btn primary" id="c-ok">Use crop</button></div></div>`;
+      <div class="stage"><img id="cimg" alt="" draggable="false"><div id="sel">${['nw', 'ne', 'sw', 'se', 'n', 's', 'w', 'e'].map(h => `<b data-h="${h}"></b>`).join('')}</div></div>
+      <p class="hint">Drag a corner or side to crop; the view zooms in when you let go, so repeat to get closer. Drag the photo to move it, scroll to zoom, Reset to start over.</p>
+      <div class="dlg-actions"><button type="button" class="btn" id="c-reset">Reset</button><button type="button" class="btn" id="c-cancel">Cancel</button><button type="button" class="btn primary" id="c-ok">Use crop</button></div></div>`;
     box.classList.remove('hidden');
-    const img = $('#cimg', box), sel = $('#sel', box), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-    let W, H, ratio = ASPECTS[0][1], r = { x: 0, y: 0, w: 0, h: 0 }, drag = null;
-    const draw = () => Object.assign(sel.style, { left: r.x + 'px', top: r.y + 'px', width: r.w + 'px', height: r.h + 'px' });
-    function init() {
-      if (ratio) { let w = W * .9, h = w / ratio; if (h > H * .9) { h = H * .9; w = h * ratio; } r = { w, h, x: (W - w) / 2, y: (H - h) / 2 }; }
-      else r = { x: W * .05, y: H * .05, w: W * .9, h: H * .9 };
-      draw();
+    const stage = $('.stage', box), img = $('#cimg', box), sel = $('#sel', box), clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+    const PAD = 44, MIN = 40, MAX_ZOOM = 12; // stage margin around the crop (screen px), smallest crop side (photo px), screen px per photo px
+    // r = the crop in photo pixels. view = how the photo is shown: screen = photo * k + (x, y). Zooming only changes view, never r.
+    let W = 0, H = 0, r = { x: 0, y: 0, w: 0, h: 0 }, view = { k: 1, x: 0, y: 0 }, drag = null, touched = false, raf = 0;
+    const draw = () => {
+      img.style.transform = `translate(${view.x}px,${view.y}px) scale(${view.k})`;
+      Object.assign(sel.style, { left: r.x * view.k + view.x + 'px', top: r.y * view.k + view.y + 'px', width: r.w * view.k + 'px', height: r.h * view.k + 'px' });
+    };
+    // the view that centers photo area a in the stage, as large as fits
+    const fit = a => {
+      const sw = stage.clientWidth, sh = stage.clientHeight, k = Math.min((sw - PAD * 2) / a.w, (sh - PAD * 2) / a.h, MAX_ZOOM);
+      return { k, x: sw / 2 - (a.x + a.w / 2) * k, y: sh / 2 - (a.y + a.h / 2) * k };
+    };
+    const target = () => fit(touched ? r : { x: 0, y: 0, w: W, h: H }); // whole photo until the first adjustment
+    function zoomTo(to) {
+      cancelAnimationFrame(raf);
+      if (calm.matches) { view = to; return draw(); }
+      const from = view, t0 = performance.now();
+      const step = now => {
+        const t = clamp((now - t0) / 280, 0, 1), e = 1 - (1 - t) ** 3;
+        view = t === 1 ? to : { k: from.k + (to.k - from.k) * e, x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e };
+        draw();
+        if (t < 1) raf = requestAnimationFrame(step);
+      };
+      raf = requestAnimationFrame(step);
     }
-    img.onload = () => { W = img.clientWidth; H = img.clientHeight; init(); };
+    function init() {
+      r = { x: W * .05, y: H * .05, w: W * .9, h: H * .9 };
+      touched = false;
+    }
+    img.onload = () => { W = img.naturalWidth; H = img.naturalHeight; init(); view = target(); draw(); };
     img.src = url;
-    box.querySelectorAll('[data-i]').forEach(b => b.onclick = () => {
-      box.querySelectorAll('[data-i]').forEach(x => x.classList.remove('on')); b.classList.add('on');
-      ratio = ASPECTS[b.dataset.i][1]; init();
-    });
+    const onResize = () => { if (W && !drag) { cancelAnimationFrame(raf); view = target(); draw(); } };
+    addEventListener('resize', onResize);
+    $('#c-reset', box).onclick = () => { if (W) { init(); zoomTo(target()); } };
     box.querySelectorAll('[data-e]').forEach(b => b.onclick = () => {
       box.querySelectorAll('[data-e]').forEach(x => x.classList.remove('on')); b.classList.add('on');
       enhMode = b.dataset.e;
     });
-    sel.onpointerdown = e => {
-      e.preventDefault(); sel.setPointerCapture(e.pointerId);
-      const h = e.target.dataset.h;
-      drag = h ? { h, ax: h.includes('w') ? r.x + r.w : r.x, ay: h.includes('n') ? r.y + r.h : r.y } : { sx: e.clientX, sy: e.clientY, ox: r.x, oy: r.y };
+    // pointer position in photo pixels
+    const at = e => { const b = stage.getBoundingClientRect(); return { x: (e.clientX - b.left - view.x) / view.k, y: (e.clientY - b.top - view.y) / view.k }; };
+    stage.onpointerdown = e => {
+      if (!W || drag || e.button) return;
+      e.preventDefault(); stage.setPointerCapture(e.pointerId); cancelAnimationFrame(raf);
+      const h = e.target.dataset.h || '', p = at(e);
+      // gx/gy: gap between the pointer and the edge it grabbed, so the edge doesn't jump to the pointer
+      drag = { h, r0: { ...r }, v0: { ...view }, sx: e.clientX, sy: e.clientY, gx: p.x - (h.includes('w') ? r.x : r.x + r.w), gy: p.y - (h.includes('n') ? r.y : r.y + r.h) };
     };
-    sel.onpointermove = e => {
+    stage.onpointermove = e => {
       if (!drag) return;
-      if (!drag.h) { r.x = clamp(drag.ox + e.clientX - drag.sx, 0, W - r.w); r.y = clamp(drag.oy + e.clientY - drag.sy, 0, H - r.h); }
-      else {
-        const b = img.getBoundingClientRect(), px = clamp(e.clientX - b.left, 0, W), py = clamp(e.clientY - b.top, 0, H);
-        let w = Math.abs(px - drag.ax), h = Math.abs(py - drag.ay);
-        if (ratio) { if (w / Math.max(h, 1) > ratio) w = h * ratio; else h = w / ratio; }
-        w = Math.max(w, 24); h = ratio ? w / ratio : Math.max(h, 24);
-        r.w = w; r.h = h;
-        r.x = clamp(px < drag.ax ? drag.ax - w : drag.ax, 0, W - w); r.y = clamp(py < drag.ay ? drag.ay - h : drag.ay, 0, H - h);
+      const { h, r0, v0 } = drag, k = view.k;
+      if (!h) { // slide the photo under the crop box, which stays put on screen
+        if (e.clientX === drag.sx && e.clientY === drag.sy) return;
+        r.x = clamp(r0.x - (e.clientX - drag.sx) / k, 0, W - r.w); r.y = clamp(r0.y - (e.clientY - drag.sy) / k, 0, H - r.h);
+        view = { k, x: v0.x + (r0.x - r.x) * k, y: v0.y + (r0.y - r.y) * k };
+      } else {
+        const p = at(e), left = h.includes('w'), top = h.includes('n'), sideX = left || h.includes('e'), sideY = top || h.includes('s');
+        const ax = left ? r0.x + r0.w : r0.x, ay = top ? r0.y + r0.h : r0.y; // the opposite edges stay fixed
+        const px = clamp(p.x - drag.gx, 0, W), py = clamp(p.y - drag.gy, 0, H);
+        const w = Math.min(sideX ? Math.max(left ? ax - px : px - ax, MIN) : r0.w, W);
+        const hh = Math.min(sideY ? Math.max(top ? ay - py : py - ay, MIN) : r0.h, H);
+        r = { w, h: hh,
+          x: clamp(left ? ax - w : r0.x, 0, W - w),
+          y: clamp(top ? ay - hh : r0.y, 0, H - hh) };
       }
+      drag.moved = true;
       draw();
     };
-    sel.onpointerup = () => { drag = null; };
-    const done = blob => { box.classList.add('hidden'); box.innerHTML = ''; URL.revokeObjectURL(url); resolve(blob); };
-    // the crop at native pixels (shrunk only if longer than maxSide)
+    stage.onpointerup = stage.onpointercancel = () => { if (!drag) return; if (drag.moved) touched = true; drag = null; zoomTo(target()); };
+    stage.addEventListener('wheel', e => {
+      e.preventDefault();
+      if (!W || drag || !e.deltaY) return;
+      const p = at(e), px = clamp(p.x, r.x, r.x + r.w), py = clamp(p.y, r.y, r.y + r.h);
+      const f = Math.min(Math.max(e.deltaY < 0 ? 1 / 1.15 : 1.15, MIN / r.w, MIN / r.h), W / r.w, H / r.h), w = r.w * f, h = r.h * f;
+      r = { w, h, x: clamp(px - (px - r.x) * f, 0, W - w), y: clamp(py - (py - r.y) * f, 0, H - h) };
+      touched = true; zoomTo(target());
+    }, { passive: false });
+    const done = blob => { cancelAnimationFrame(raf); removeEventListener('resize', onResize); box.classList.add('hidden'); box.innerHTML = ''; URL.revokeObjectURL(url); resolve(blob); };
+    // the crop at native pixels, on whole-pixel edges (shrunk only if longer than maxSide)
     const grab = maxSide => {
-      const k = img.naturalWidth / W, sw = r.w * k, sh = r.h * k, s = Math.min(1, maxSide / Math.max(sw, sh));
+      const x = Math.round(r.x), y = Math.round(r.y), sw = Math.max(1, Math.round(r.x + r.w) - x), sh = Math.max(1, Math.round(r.y + r.h) - y), s = Math.min(1, maxSide / Math.max(sw, sh));
       const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(sw * s)); c.height = Math.max(1, Math.round(sh * s));
-      c.getContext('2d').drawImage(img, r.x * k, r.y * k, sw, sh, 0, 0, c.width, c.height);
+      c.getContext('2d').drawImage(img, x, y, sw, sh, 0, 0, c.width, c.height);
       return c;
     };
     $('#c-cancel', box).onclick = () => done(null);

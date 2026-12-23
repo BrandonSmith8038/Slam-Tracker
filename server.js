@@ -219,25 +219,36 @@ async function runNotifications() {
   let changed = false;
   for (const s of db.sets) {
     if (D.isExpired(s, now.date) || D.progress(s).complete) continue;
-    let kind = null, title, msg, prio = 3, tags;
-    if (s.type === 'weekly') {
-      const slot = D.todaySlot(s, now.date);
-      if (!slot || s.items.every(i => D.itemMissing(s, i, now.date) === 0)) continue; // no drop today, or already caught up
-      kind = 'release'; title = `${s.name}: new card today`; msg = "This week's card is available today.";
-      prio = 4; tags = ['tada'];
-    } else if (s.type === 'longterm') {
-      const left = D.diffDays(now.date, s.endDate);
-      if (left > 5) continue;
-      kind = 'ending';
-      const when = left === 0 ? 'ends today' : `ends in ${left} day${left > 1 ? 's' : ''}`;
-      title = `${s.name} ${when}`; msg = `You're missing: ${D.missing(s).join(', ')}`;
-      prio = left <= 1 ? 4 : 3; tags = ['hourglass_flowing_sand'];
+    const due = []; // one set can owe more than one message today (weekly: 11:00 release + 18:00 nudge)
+    const behind = s.type !== 'longterm' && s.items.some(i => D.itemMissing(s, i, now.date) > 0);
+    if (s.type === 'weekly' && behind && D.todaySlot(s, now.date)) {
+      due.push({ kind: 'release', title: `${s.name}: new card today`, msg: "This week's card is available today.", prio: 4, tags: ['tada'] });
     }
-    if (!kind) continue;
-    const key = `${s.id}:${now.date}:${kind}`;
-    if (db.notified[key]) continue;
-    const r = await ntfy(title, msg, prio, tags);
-    if (r.ok) { db.notified[key] = true; changed = true; } else console.error('ntfy failed:', r.error);
+    if (s.type === 'longterm') {
+      const left = D.diffDays(now.date, s.endDate);
+      if (left <= 5) {
+        const when = left === 0 ? 'ends today' : `ends in ${left} day${left > 1 ? 's' : ''}`;
+        due.push({ kind: 'ending', title: `${s.name} ${when}`, msg: `You're missing: ${D.missing(s).join(', ')}`, prio: left <= 1 ? 4 : 3, tags: ['hourglass_flowing_sand'] });
+      }
+    }
+    // Last-call nudge: from NUDGE_HOUR, if the open day's/week's card still isn't logged
+    const open = D.openSlot(s, now.date);
+    if (behind && open && now.hour >= D.NUDGE_HOUR) {
+      let title, msg;
+      if (s.type === 'daily') { title = `${s.name}: today's card not collected`; msg = "It's gone at midnight."; }
+      else {
+        const left = D.diffDays(now.date, D.windowEnd(s, open));
+        title = `${s.name}: this week's card not collected`;
+        msg = left === 0 ? 'Last night to get it.' : `${left} day${left > 1 ? 's' : ''} left to get it.`;
+      }
+      due.push({ kind: 'nudge', title, msg, prio: 4, tags: ['bell'] });
+    }
+    for (const n of due) {
+      const key = `${s.id}:${now.date}:${n.kind}`;
+      if (db.notified[key]) continue;
+      const r = await ntfy(n.title, n.msg, n.prio, n.tags);
+      if (r.ok) { db.notified[key] = true; changed = true; } else console.error('ntfy failed:', r.error);
+    }
   }
   const cutoff = D.addDays(now.date, -30);
   for (const k of Object.keys(db.notified)) if (k.split(':')[1] < cutoff) { delete db.notified[k]; changed = true; }
