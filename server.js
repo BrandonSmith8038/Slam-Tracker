@@ -39,7 +39,7 @@ function save() { // atomic write
 }
 load();
 const getSet = id => db.sets.find(s => s.id === id);
-const locked = s => D.isExpired(s, D.nowParts(TZ).date);
+const locked = s => D.isArchived(s, TZ); // read-only once the 24h grace day after ending is over
 
 // Deletes sets, their sent-notification records, and their cover files (unless another set still uses the same cover).
 function removeSets(list) {

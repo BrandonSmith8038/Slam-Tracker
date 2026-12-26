@@ -46,7 +46,8 @@ function card(s, expired) {
   const urgent = !expired && !prog.complete && mins < 1440;
   const rel = !expired && timed ? D.todaySlot(s, now.date) || null : null;
   const caughtUp = s.items.every(i => D.itemMissing(s, i, now.date) === 0);
-  const grace = expired && !D.isArchived(s, state.tz); // ended under a day ago: stays in Active, greyed and tinted
+  const grace = expired && !D.isArchived(s, state.tz); // ended under a day ago: stays in Active, greyed and tinted, still editable
+  const readOnly = expired && !grace;
   const cls = ['card', expired && !grace && 'expired', grace && 'grace', grace && (prog.complete ? 'gdone' : 'gmiss'), prog.complete && !grace && 'complete', urgent && 'urgent'].filter(Boolean).join(' ');
   let meta;
   if (grace) { const m = Math.floor((Date.now() - D.endedAtMs(s, state.tz)) / 60000); meta = `Ended ${m < 1 ? '<1m' : m < 60 ? m + 'm' : Math.floor(m / 60) + 'h ' + m % 60 + 'm'} ago`; }
@@ -55,7 +56,7 @@ function card(s, expired) {
   else meta = `Ends ${fmt(s.endDate)} · ${fmtLeft(mins)}`;
   // "+" is disabled once you own every card released so far (daily/weekly) or the whole total (long-term)
   const ctl = i => {
-    if (expired) return '<div></div>';
+    if (readOnly) return '<div></div>';
     const full = i.owned >= D.obtainable(s, i, now.date);
     const tip = full ? (i.owned >= i.total ? 'All cards collected' : 'Caught up: no more cards released yet') : '';
     return `<div class="ctl"><button data-act="dec" data-set="${s.id}" data-item="${i.id}">−</button><button data-act="inc" data-set="${s.id}" data-item="${i.id}"${full ? ` disabled title="${tip}"` : ''}>+</button></div>`;
@@ -70,7 +71,7 @@ function card(s, expired) {
   return `<article class="${cls}" data-id="${s.id}"><div class="cover" ${s.cover ? `style="background-image:url('${esc(s.cover)}')"` : ''}>
     <div class="badges">${badges}</div><div class="ttl"><h3>${esc(s.name)}</h3><div class="meta ${urgent ? 'hot' : ''}">${meta}</div></div></div>
     <div class="rows">${rows}</div>
-    <div class="foot"><button class="btn sm icon" data-act="dup" data-set="${s.id}" title="Duplicate" aria-label="Duplicate">${ICONS.dup}</button>${expired ? '' : `<button class="btn sm icon" data-act="edit" data-set="${s.id}" title="Edit" aria-label="Edit">${ICONS.edit}</button>`}</div></article>`;
+    <div class="foot"><button class="btn sm icon" data-act="dup" data-set="${s.id}" title="Duplicate" aria-label="Duplicate">${ICONS.dup}</button>${readOnly ? '' : `<button class="btn sm icon" data-act="edit" data-set="${s.id}" title="Edit" aria-label="Edit">${ICONS.edit}</button>`}</div></article>`;
 }
 
 function render() {

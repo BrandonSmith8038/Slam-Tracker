@@ -19,7 +19,7 @@
   // Long-term sets saved with an exact end instant (endAt, epoch ms) expire at that moment. Everything else
   // (daily/weekly, and long-term sets saved before endAt existed) expires after the end date's day is over.
   const isExpired = (s, today) => s.endAt ? Date.now() >= s.endAt : today > s.endDate;
-  const minutesLeft = (s, now) => s.endAt ? Math.max(0, Math.ceil((s.endAt - Date.now()) / 60000)) : diffDays(now.date, s.endDate) * 1440 + 1440 - (now.hour * 60 + now.minute);
+  const minutesLeft = (s, now) => s.endAt ? Math.max(0, Math.ceil((s.endAt - Date.now()) / 60000)) : Math.max(0, diffDays(now.date, s.endDate) * 1440 + 1440 - (now.hour * 60 + now.minute));
 
   // Drops: `count` slots starting at the start date (weekly: first matching weekday on/after it)
   function buildSlots(type, start, count, releaseDay) {

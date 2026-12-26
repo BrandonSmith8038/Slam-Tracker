@@ -20,7 +20,7 @@ Optional second container `upscaler/` (Enhance for cover images): `ubuntu:24.04`
 - `public/app.js` - rendering, set form modal, cropper, enhance flow, toasts, card tilt, stack toggle + animation
 - `docker-compose.yml` (services `slam-tracker` and `upscaler`), `.env.example`, `README.md`
 
-No automated test suite. `node --check public/app.js` / `server.js` is the quick smoke check. `package.json` version (0.1.0) is stale and not synced with feature labels (current 0.5.6).
+No automated test suite. `node --check public/app.js` / `server.js` is the quick smoke check. `package.json` version (0.1.0) is stale and not synced with feature labels (current 0.5.7).
 
 ## Configuration
 - ntfy `NTFY_SERVER` / `NTFY_TOPIC` / `NTFY_TOKEN` come from `.env`; compose uses `${NTFY_SERVER:-https://ntfy.sh}` etc. Notifications are off when `NTFY_TOPIC` is empty.
@@ -47,7 +47,7 @@ No automated test suite. `node --check public/app.js` / `server.js` is the quick
 - Don't change the shape without a migration in `load()`; the user's data lives there.
 
 ## API
-`GET /api/state` (`tz`, `ntfy: {configured, notifyTime}`, `enhance`, `sets`); `POST /api/sets`; `PUT /api/sets/:id`; `DELETE /api/sets/:id` (404 unknown, 403 if ended; clears `notified` keys and the cover file unless shared); `POST /api/sets/:id/items/:itemId` ({delta} or {value}, returns updated set); `POST /api/upload` (raw png/jpeg/webp); `POST /api/ntfy/test`. Ended sets (including grace day) reject edits/progress with 403 (`locked()` uses `D.isExpired`).
+`GET /api/state` (`tz`, `ntfy: {configured, notifyTime}`, `enhance`, `sets`); `POST /api/sets`; `PUT /api/sets/:id`; `DELETE /api/sets/:id` (404 unknown, 403 if archived; clears `notified` keys and the cover file unless shared); `POST /api/sets/:id/items/:itemId` ({delta} or {value}, returns updated set); `POST /api/upload` (raw png/jpeg/webp); `POST /api/ntfy/test`. Archived sets reject edits/progress/delete with 403 (`locked()` uses `D.isArchived`); grace-day sets accept them (0.5.7).
 
 Set body: `{ name, type, startDate, daysLeft, hoursLeft, keepEnd, perDrop, releaseDay, cover, items: [{ id, level, variation, total }] }`. `daysLeft` (0-3650) / `hoursLeft` (0-23) / `keepEnd` are long-term only: blank counts as 0, both blank -> "Enter the time remaining", zero total -> "Time remaining must be more than 0"; `keepEnd: true` on PUT keeps the existing `endAt`/`endDate` (form sends it when days/hours are unchanged). `startDate`, `perDrop`, `releaseDay` are daily/weekly only (`perDrop` outside 1-20 -> "Cards per drop must be between 1 and 20"). A legacy `endDate` field on long-term is ignored.
 
@@ -65,18 +65,18 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 ## Behavior and key decisions
 
 ### Ending, grace day, expiry
-- `D.isExpired(set, today)` = "has ended": `Date.now() >= endAt` if `endAt` exists, else `today > endDate`. Read-only from this point.
+- `D.isExpired(set, today)` = "has ended": `Date.now() >= endAt` if `endAt` exists, else `today > endDate`. Still editable until archived (0.5.7).
 - `dates.js`: `endedAtMs(set, tz)` = `endAt`, or start of the day after `endDate` in `tz`; `isArchived(set, tz)` = `Date.now() >= endedAtMs + 24h`. Ended but not archived = the **grace day**.
-- Use `D.isArchived` for "is it in the Expired section" and `D.isExpired` for "has it ended (read-only)".
+- Use `D.isArchived` for "is it in the Expired section" and "is it read-only", and `D.isExpired` for "has it ended" (greyed out, not counted, no ntfy).
 - `render()`: Active = all non-archived sets, sorted ended-last (grace), then weekly-with-live-card first, then `endDate`, then name. Expired = archived, newest `endDate` first. Stat tiles (Running, Need to finish, Completed, Ending <= 3 days) use only Active sets that have not ended.
-- `card(s, expired)`: second arg means "has ended"; `grace = expired && !D.isArchived(...)`. Classes: `expired` only when ended and archived; grace cards get `grace` plus `gdone` or `gmiss`; `complete` is not applied to grace cards. Label `Ended <m>m ago` / `<h>h <m>m ago` / `<1m ago`, updated on re-render only. Archived keep `Ended <date>`.
+- `card(s, expired)`: second arg means "has ended"; `grace = expired && !D.isArchived(...)`; `readOnly = expired && !grace` hides +/- and Edit. Classes: `expired` only when ended and archived; grace cards get `grace` plus `gdone` or `gmiss`; `complete` is not applied to grace cards. Label `Ended <m>m ago` / `<h>h <m>m ago` / `<1m ago`, updated on re-render only. Archived keep `Ended <date>`.
 - Grace styling: `.card.grace` has `opacity .88`, children `filter: grayscale(1)`, and an `::after` using `mix-blend-mode: color` (gdone `rgba(95,140,110,.6)`, gmiss `rgba(150,85,92,.6)`). Don't remove the opacity or `position: relative` without re-checking in the browser.
 - Auto-prune: `pruneExpired()` (startup + every 10 min) selects only `D.isArchived` sets, keeps the newest `KEEP_EXPIRED` (sorted by `endDate` desc, then `createdAt` desc), deletes the rest via `removeSets()` (also used by the delete route; removes `notified` keys and unshared cover files). Permanent.
 - `endAt` sets expire by machine clock, independent of `TZ`; `TZ` only sets the calendar date of `endDate` and when daily/weekly sets end (midnight in `TZ`).
 
 ### Drop time
 - `dates.js`: `DROP_HOUR = 11`, module variable `curTz`, helpers `dropLive(today)`, `dropDate(today)` (previous day before the drop hour), `todaySlot(set, today)` (today's slot only once live). `released(set, today)` counts slots with `date <= dropDate(today)`, so `itemMissing` (the "N missing" badge, behind rows, weekly ntfy "behind" check) lags until 11:00. The rule applies to the real current date only.
-- **Hidden dependency:** `curTz` is set as a side effect of the exported `D.nowParts(tz)`. Anything calling `released`/`itemMissing`/`todaySlot` needs `nowParts` called earlier in the same process/page (browser: top of `render()`; server: `locked()`, `pruneExpired()`, `runNotifications()`). Otherwise it silently uses America/Phoenix.
+- **Hidden dependency:** `curTz` is set as a side effect of the exported `D.nowParts(tz)`. Anything calling `released`/`itemMissing`/`todaySlot` needs `nowParts` called earlier in the same process/page (browser: top of `render()`; server: the progress route, `pruneExpired()`, `runNotifications()`). Otherwise it silently uses America/Phoenix.
 - Use `D.todaySlot` (not `slots.find(date === today)`) anywhere you ask "is there a live drop today".
 - `remaining()` / `windowEnd()` ("X days/weeks remaining") and set end times are deliberately calendar-day based, not drop-time based.
 
@@ -101,7 +101,7 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 - Cropper (0.5.6, Google Photos style, `openCropper` in `app.js`): the crop `r` is in photo pixels; `view` = {k, x, y} maps photo to screen (`screen = photo * k + offset`). After every adjustment `zoomTo(target())` animates the view so the crop fills the fixed-size `.stage` (max 12x). Whole photo is shown until the first adjustment (`touched`). 8 handles (corners + sides; each moves only its own edges; the user lines up top, bottom, then each side), dragging elsewhere slides the photo under the box, wheel zooms, Reset starts over. Outline/handles are drawn outside the crop on purpose so they don't hide the edge.
 - ntfy: weekly -> on release day once the drop is live (11:00) and `NOTIFY_TIME` passed, if behind on any chased item and set incomplete; long-term -> daily from 5 days before the end date through it, listing missing cards, skipped if complete or ended; daily -> no release alert. Nudge (0.5.5, kind `nudge`): daily and weekly, from `NUDGE_HOUR` (18:00) when `D.openSlot(set, today)` exists (released drop whose window covers today) and any chased item has `itemMissing > 0`; weekly fires every night of the window with days left from `D.windowEnd`. `runNotifications()` builds a `due` list per set so one set can send several kinds a day. Once per day per kind; logged as sent only if ntfy accepted it. Uses ntfy's JSON publish API.
 - Level colors: Uncommon green, Rare blue, Super Rare purple, Iconic red, Legendary gold. Completed bars are a muted green with a checkmark.
-- Editing: item ids are preserved so progress survives edits; removing a level/variation deletes its progress. Saving daily/weekly recalculates slots and `endDate`; saving long-term with changed days/hours restarts the countdown. Active sets can be deleted from the Edit dialog (two-click confirm). Card footer Edit/Duplicate are icon-only (`ICONS` in `app.js`). Ended sets can only be duplicated.
+- Editing: item ids are preserved so progress survives edits; removing a level/variation deletes its progress. Saving daily/weekly recalculates slots and `endDate`; saving long-term with changed days/hours restarts the countdown. Active sets can be deleted from the Edit dialog (two-click confirm). Card footer Edit/Duplicate are icon-only (`ICONS` in `app.js`). Archived sets can only be duplicated. Edits during the grace day recalculate `endDate`/`endAt` as usual, so the set can go live again or archive at once (e.g. lowering a weekly total); an unchanged long-term time (0/0) keeps the stored end via `keepEnd`.
 
 ## Modifying safely
 - Keep rule logic (expiry, grace/archived, drop timing, missing, progress) in `public/dates.js` so server and UI stay consistent.
@@ -113,6 +113,7 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 - `render()` replaces every card element; stack/tilt CSS depends on `data-id` and the `grace`/`expired` classes on `<article class="card ...">`.
 
 ## Status
+- 0.5.7 (edit and +/- allowed during the 24h grace day) confirmed by the user.
 - 0.5.6 (free-form cropper that zooms in after each adjustment) confirmed by the user.
 - 0.5.5 (6 PM nudge ntfy for daily/weekly sets still behind) awaits user confirmation.
 - 0.4.2 (auto-prune of expired sets beyond newest 15) awaits user confirmation once enough sets have expired.
@@ -131,7 +132,7 @@ Long-term form: `#f-days` / `#f-hours` (`F.daysLeft`/`F.hoursLeft`) are pre-fill
 - Weekly ntfy only knows if the user is behind overall, not whether this week's card was collected.
 - Covers cropped before 0.3.0 (5:2) are center-cropped; re-crop via Edit > Replace.
 - Replaced covers aren't deleted from `images/` (orphans accumulate; prune removes only covers of pruned sets).
-- Ended sets can't be edited or manually deleted.
+- Archived sets can't be edited or manually deleted.
 - Enhance: one job at a time; abandoning mid-job leaves it running; Best is slow on CPU; crops >= 900px skip enhancing.
 - No per-card tracking, auth, or snooze/quiet hours.
 
